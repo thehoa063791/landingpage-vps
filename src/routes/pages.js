@@ -6,14 +6,32 @@ const { getZoomEventService, PAGE_ID: ZOOM_PAGE_ID } = require('../zoomEvent');
 const { render: renderZoomPage } = require('../zoomEventPage');
 const { withSiteUrl } = require('../site');
 const customCode = require('../customCode');
+const { getSiteSwitches, sendPaused } = require('../siteSwitches');
 const router = express.Router();
 
 // Funnel pages carry the admin's header/body code (src/customCode.js).
 router.use((req, res, next) => { customCode.ready().then(() => next(), () => next()); });
+// On/off switches (src/siteSwitches.js): fresh state before any page is chosen.
+router.use((req, res, next) => { getSiteSwitches().ready().then(() => next(), () => next()); });
+
+// Redirects and links that belong to a funnel stop with it.
+const PATH_FUNNELS = [
+  [/^\/w\/dong-tien(?:\/|$)/, 'webinar-dong-tien'],
+  [/^\/zoom\/join\//, 'zoom-event'],
+  [/^\/p\/dong-tien(?:\/|$)/, 'dong-tien'],
+  [/^\/(?:p\/trading|(?:p\/)?(?:free|dongtien))(?:\/|$)/, 'trading'],
+];
+router.use((req, res, next) => {
+  const hit = PATH_FUNNELS.find(([re]) => re.test(req.path));
+  if (hit && getSiteSwitches().funnelOff(hit[1])) return sendPaused(req, res);
+  next();
+});
 
 const ROOT = path.join(__dirname, '..', '..');
 
 function sendFunnelPage(res, slug, filename, { step: stepOverride, transform, pixel = true } = {}) {
+  // A switched-off funnel (or the website) shows the paused page on every address.
+  if (getSiteSwitches().funnelOff(slug)) return sendPaused(res.req, res);
   const file = path.join(ROOT, 'pages', slug, filename);
   if (!fs.existsSync(file)) return res.status(404).send('Page not found');
   // og:/canonical addresses follow SITE_URL (src/site.js).
@@ -61,12 +79,6 @@ router.get('/', (req, res, next) => WEBSITE_HOSTS.includes(String(req.hostname |
 router.get('/home', websitePage('home'));
 for (const slug of WEBSITE_PAGES) router.get(`/${slug}`, websitePage(slug));
 
-router.get('/thank-you', (req, res) => res.redirect(301, '/trading/learn'));
-
-router.get('/workshop', (req, res) => res.redirect(301, '/hoc-trading'));
-
-router.get('/thank-you-workshop', (req, res) => res.redirect(301, '/thank-you-hoc-trading'));
-
 router.get('/30s', (req, res) => sendFunnelPage(res, '30s', 'index.html'));
 
 router.get('/thank-you-30s', (req, res) => sendFunnelPage(res, '30s', 'thank-you.html'));
@@ -74,12 +86,6 @@ router.get('/thank-you-30s', (req, res) => sendFunnelPage(res, '30s', 'thank-you
 router.get(['/hoc-trading', '/p/hoc-trading'], (req, res) => sendFunnelPage(res, 'hoc-trading', 'home.html'));
 
 router.get(['/thank-you-hoc-trading', '/hoc-trading/thank-you'], (req, res) => sendFunnelPage(res, 'hoc-trading', 'register-sucess.html'));
-
-router.get('/richlife-v2', (req, res) =>
-  res.redirect(301, '/richlife'));
-
-router.get('/richlife-v2/thank-you', (req, res) =>
-  res.redirect(301, '/richlife/thank-you'));
 
 // /richlife: Richlife 12/12 "Kế hoạch tài chính thịnh vượng", Tết edition. A/B test on the same URL,
 // 50/50: the full page (pages/richlife-plan) and a shorter one (pages/richlife-plan-short: hero, topics,
@@ -100,7 +106,10 @@ function richlifeVariant(req, res, assign) {
   let saved = '';
   try { saved = parseCookies(req)[RICHLIFE_AB_COOKIE] || ''; } catch { /* broken cookie: draw again */ }
   const current = tested.includes(saved) ? saved : '';
-  const slug = RICHLIFE_TEST[v] || current || (assign ? tested[Math.random() < 0.5 ? 0 : 1] : RICHLIFE_TEST.plan);
+  // A version switched off in admin is left out of the draw (and returning visitors move on).
+  const live = tested.filter(slug => !getSiteSwitches().funnelOff(slug));
+  let slug = RICHLIFE_TEST[v] || current || (assign ? (live.length ? live[Math.floor(Math.random() * live.length)] : tested[0]) : RICHLIFE_TEST.plan);
+  if (!RICHLIFE_TEST[v] && live.length && !live.includes(slug)) slug = live[0];
   if (slug !== saved && (RICHLIFE_TEST[v] || assign)) {
     res.cookie(RICHLIFE_AB_COOKIE, slug, { maxAge: 60 * 24 * 60 * 60 * 1000, sameSite: 'lax', path: '/' });
   }
@@ -187,7 +196,6 @@ router.get('/w/dong-tien/zalo/:key', async (req, res) => {
   }
 });
 
-router.get('/thank-you-trading', redirectWithQuery('/trading/learn', true));
 router.get(/^\/p\/trading(?:\/.*)?$/, redirectWithQuery('/trading', true));
 
 router.get(/^\/p\/dong-tien(?:\/(.*))?\/?$/, (req, res) => {
@@ -201,7 +209,6 @@ router.get(/^\/(?:p\/)?(?:free|dongtien)(?:\/(.*))?\/?$/, (req, res) => {
   const destination = /^(thank-you(?:\.html)?)\/?$/.test(suffix) ? '/trading/learn' : '/trading';
   res.redirect(301, destination + query);
 });
-router.get(['/thank-you-free', '/thank-you-dong-tien', '/thank-you-dongtien'], (req, res) => res.redirect(301, '/trading/learn'));
 
 // /zoom: email check against the CRM, info completion for new people, personal Zoom
 // link page (src/zoomEvent.js). Templates are filled with the admin settings.

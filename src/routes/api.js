@@ -257,6 +257,16 @@ router.post('/register', wrap(async (req, res) => {
     webinar_provider
   } = req.body;
 
+  // A funnel switched off in admin (src/siteSwitches.js) takes no sign-ups, also from a page left open.
+  if (page_id) {
+    const switches = require('../siteSwitches').getSiteSwitches();
+    await switches.ready();
+    const { discoverFunnels, findFunnel } = require('../funnels');
+    const funnel = findFunnel(discoverFunnels(), String(page_id), '');
+    if (funnel && switches.funnelOff(funnel.slug))
+      return res.status(503).json({ success: false, code: 'paused', message: 'Chương trình đã tạm dừng, chưa nhận đăng ký.' });
+  }
+
   const quizPage = (page_id || '').startsWith('tt14n-quiz');
   const webinarSignup = String(webinar_provider || '').toLowerCase() === 'everwebinar';
   if (!name || (!phone && !quizPage && !webinarSignup))

@@ -37,14 +37,21 @@ app.use(require('./src/attribution').middleware());
 app.use(['/admin', '/ads/api'], slowAdminRequests(), compressedJson());
 // Routes – thứ tự quan trọng: specific trước, generic sau
 app.use('/api/payment',      require('./src/routes/payment'));
-app.use('/api/learning/:course', require('./src/routes/learning'));
-app.use('/api/dong-tien',     require('./src/routes/learning').legacyDongTien);
-app.use('/api/zoom-event',    require('./src/routes/zoomEvent').createPublicRouter());
+// On/off switches (src/siteSwitches.js): a switched-off funnel's public API and the blog stop too.
+const switches = require('./src/siteSwitches').getSiteSwitches();
+const funnelGuard = slug => switches.guard(typeof slug === 'function' ? req => `funnel:${slug(req)}` : `funnel:${slug}`);
+// For the Next.js learning app (pages/dong-tien/src/middleware.ts): which parts are off, and the page to show.
+app.get('/api/site-status', (req, res) => switches.ready().then(state => res.set('Cache-Control', 'no-store').json({ off: state.off }), () => res.json({ off: [] })));
+app.get('/api/site-status/paused', (req, res) => { res.set('Cache-Control', 'no-store').type('html').send(require('./src/siteSwitches').PAUSED_HTML); });
+app.use('/api/learning/:course', funnelGuard(req => req.params.course), require('./src/routes/learning'));
+app.use('/api/dong-tien',     funnelGuard('dong-tien'), require('./src/routes/learning').legacyDongTien);
+app.use('/api/zoom-event',    funnelGuard('zoom-event'), require('./src/routes/zoomEvent').createPublicRouter());
 // Partner API (docs/PARTNER_API.md); the error handler also answers malformed JSON bodies.
 // Blog, sitemaps, robots.txt, llms.txt and the blog view counter (/api/blog/view).
+app.use('/blog', switches.guard('blog'));
 app.use(require('./src/routes/blog').createBlogRouter());
 app.use('/api/partner/v1',    require('./src/partner/router').createRouter(), require('./src/partner/router').errorHandler);
-app.use('/api/webinar-program', require('./src/routes/webinarProgramAdmin').createPublicRouter());
+app.use('/api/webinar-program', funnelGuard('webinar-dong-tien'), require('./src/routes/webinarProgramAdmin').createPublicRouter());
 app.use('/api',              require('./src/routes/api'));
 app.use('/ads/api',          require('./src/routes/ads'));
 app.use('/admin/webhooks',   require('./src/routes/adminWebhooks'));

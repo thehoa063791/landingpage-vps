@@ -3210,7 +3210,7 @@ const ADMIN_VIEWS = new Set([
   'webinar-settings', 'cms',
 ]);
 
-const ADMIN_TOOLS = new Set(['ads', 'cms', 'redirects']);
+const ADMIN_TOOLS = new Set(['ads', 'cms', 'redirects', 'switches']);
 
 // Deep-link support for the admin SPA shell: every /admin/view/<module> (a reload of Khách hàng,
 // Có thể trùng, Sự kiện Zoom...); the app opens the default page for an unknown module.
@@ -3225,6 +3225,38 @@ router.use('/partner-api', adminAuth, requireRole('admin'), require('./partnerAp
 // CRM > Webinar Dòng Tiền: weekly cohorts and their Zalo groups (src/routes/webinarProgramAdmin.js).
 // Sales read it; the router keeps changes to admins.
 router.use('/webinar-program', adminAuth, requireRole('admin', 'sale'), require('./webinarProgramAdmin').createRouter());
+// Growth > Bật/Tắt: switch funnels, website, blog and redirects off and on (src/siteSwitches.js).
+{
+  const switches = () => require('../siteSwitches').getSiteSwitches();
+  const by = req => req.adminUser?.email || null;
+  const send = fn => wrap(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try { await fn(req); res.json(await switches().summary()); }
+    catch (error) { if (!error.status) throw error; res.status(error.status).json({ error: error.message }); }
+  });
+  router.get('/site-switches', adminAuth, requireRole('admin'), send(async () => {}));
+  router.put('/site-switches/unit', adminAuth, requireRole('admin'), send(async req => {
+    const { id, enabled } = req.body || {};
+    if (typeof id !== 'string' || typeof enabled !== 'boolean') throw Object.assign(new Error('Thiếu phần cần bật/tắt.'), { status: 400 });
+    await switches().setUnit(id, enabled);
+    console.log(`[site-switches] ${by(req)} ${enabled ? 'on' : 'off'} ${id}`);
+  }));
+  router.post('/site-switches/pause', adminAuth, requireRole('admin'), send(async req => {
+    await switches().pauseAll(by(req));
+    console.log(`[site-switches] ${by(req)} paused everything`);
+  }));
+  router.post('/site-switches/resume', adminAuth, requireRole('admin'), send(async req => {
+    await switches().resumeAll(by(req));
+    console.log(`[site-switches] ${by(req)} resumed everything`);
+  }));
+  router.post('/site-switches/redirects', adminAuth, requireRole('admin'), send(async req => {
+    const { enabled, group } = req.body || {};
+    if (typeof enabled !== 'boolean') throw Object.assign(new Error('Thiếu trạng thái bật/tắt.'), { status: 400 });
+    await switches().setRedirects(enabled, { group: typeof group === 'string' ? group : null, by: by(req) });
+    console.log(`[site-switches] ${by(req)} redirects ${enabled ? 'on' : 'off'}${typeof group === 'string' ? ` (group "${group}")` : ''}`);
+  }));
+}
+
 // Growth > Redirect: short links and old WordPress URLs (src/routes/redirectsAdmin.js).
 router.use('/redirects', adminAuth, requireRole('admin'), require('./redirectsAdmin').createRouter());
 // Growth > Blog: posts, categories, tags, authors, images (src/routes/blogAdmin.js).

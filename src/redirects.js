@@ -218,6 +218,8 @@ function createRedirectStore({ database = pool, directory = path.join(__dirname,
     if (!loading) loading = list().then(all => {
       const map = new Map();
       for (const rule of all) if (rule.enabled && !map.has(rule.source_key)) map.set(rule.source_key, rule);
+      // Paths whose rules are all switched off answer with the paused page (src/siteSwitches.js).
+      map.off = new Set(all.filter(rule => !rule.enabled && !map.has(rule.source_key)).map(rule => rule.source_key));
       rules = map; loadedAt = Date.now();
       return map;
     }).finally(() => { loading = null; });
@@ -249,7 +251,7 @@ function createRedirectStore({ database = pool, directory = path.join(__dirname,
       const key = sourceKey(req.path);
       activeRules().then(map => {
         const rule = map.get(key);
-        if (!rule) return next();
+        if (!rule) return map.off?.has(key) ? require('./siteSwitches').sendPaused(req, res) : next();
         let location = rule.target;
         const search = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?') + 1) : '';
         if (rule.query_mode === 'pass' && search) {

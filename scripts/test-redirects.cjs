@@ -77,7 +77,10 @@ const { createRouter } = require('../src/routes/redirectsAdmin');
     assert.equal((await admin('PUT', `/${zalo.id}`, { target: 'https://zalo.me/g/new' })).data.redirect.target, 'https://zalo.me/g/new');
     assert.equal((await visit('/zalo')).location, 'https://zalo.me/g/new', 'Changes apply at once');
     await admin('PUT', `/${zalo.id}`, { enabled: false });
-    assert.equal((await visit('/zalo')).status, 404, 'A disabled rule does not answer');
+    // A switched-off rule shows "Chương trình đã tạm dừng" (src/siteSwitches.js), no redirect.
+    const off = await visit('/zalo');
+    assert.equal(off.status, 503, 'A disabled rule shows the paused page');
+    assert.equal(off.location, null, 'A disabled rule does not redirect');
     const duplicate = list.find(r => r.source === '/zalo' && !r.enabled);
     assert.equal((await admin('PUT', `/${duplicate.id}`, { enabled: true })).status, 200, 'The other rule can be switched on now');
     assert.equal((await visit('/zalo')).location, '/x');

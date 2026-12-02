@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { attributionCookies, FT_COOKIE } from './lib/attribution';
 import { ALL_CONTACT_PARAMS, CONTACT_COOKIE, CONTACT_COOKIE_SECONDS, CONTACT_PARAMS } from './lib/contactParams';
 import { SITE_URL } from './lib/courses';
+import { courseOff, pausedPage } from './lib/siteSwitch';
 
 // Old hosts of the site (LEGACY_HOSTS, as in src/site.js of the root project): course pages
 // opened there go to SITE_URL with a 301, same path and query, before anything else.
@@ -15,7 +16,8 @@ const LEGACY_HOSTS = (process.env.LEGACY_HOSTS || '').split(',').map(h => h.trim
 //    them. history.replaceState alone is not enough: in-app browsers (Messenger, Facebook,
 //    Zalo, Instagram) keep showing the URL they opened. The <head> script (urlIdentity.ts)
 //    reads the cookie once and deletes it; UTM and other parameters stay on the address.
-export function middleware(request: NextRequest) {
+// 0. A course switched off in admin (lib/siteSwitch.ts) shows the paused page instead.
+export async function middleware(request: NextRequest) {
   const url = request.nextUrl;
   const https = request.headers.get('x-forwarded-proto') === 'https';
   const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || url.host;
@@ -23,6 +25,9 @@ export function middleware(request: NextRequest) {
     return NextResponse.redirect(`${SITE_URL}${url.pathname}${url.search}`, 301);
   }
   const page = (request.headers.get('accept') || '').includes('text/html') && !/\.[a-z0-9]{2,5}$/i.test(url.pathname);
+  if (await courseOff(url.pathname.split('/')[1])) {
+    return new NextResponse(await pausedPage(), { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '86400' } });
+  }
   const touches = page ? attributionCookies({ params: url.searchParams, referer: request.headers.get('referer') || '', path: url.pathname, host, secure: https, ft: request.cookies.get(FT_COOKIE)?.value }) : [];
 
   if (!ALL_CONTACT_PARAMS.some(name => url.searchParams.has(name))) {
